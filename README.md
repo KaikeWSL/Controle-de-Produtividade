@@ -1,163 +1,60 @@
-# Dashboard de produtividade do SharePoint
+# Dashboard de produtividade
 
-Projeto em HTML + Node para substituir o Power BI com filtros por site, UF, cidade, mês e ano.
+Mostra a produção das equipes HFC e GPON a partir das listas do SharePoint, com filtros por projetista, UF, cidade, mês e ano. O segundo site, de comparação SGD x Projeto, fica em `USER-Treinamentos-EquipeInterligao/` e tem README próprio.
 
-## Pré-requisitos
+## Rodar no computador
 
-- Node.js 18+
-- Credenciais de aplicativo no Microsoft Entra ID
-- Permissão para listar itens da lista do SharePoint em App Only
+Requer Node.js 18 ou mais novo.
 
-## Passo 1: preencher a configuração
+1. Copie `.env.example` para `.env` e preencha `TENANT_ID`, `CLIENT_ID` e `CLIENT_SECRET`.
+2. Rode `npm install` e depois `npm start`.
+3. Abra `http://localhost:3000/?token=SEU_TOKEN`. O token é o da coluna `Token` da lista `Colaborador`.
 
-Você pode usar o arquivo `config.json` localmente ou, no Render, preencher as variáveis de ambiente.
+`npm test` confere os cálculos.
 
-### Opção A — arquivo JSON local
+## Quem vê o quê
 
-> Nunca grave `tenantId`, `clientId` ou `clientSecret` no `config.json`. Mantenha as credenciais exclusivamente no arquivo `.env`, que já é ignorado pelo Git.
+O Power Apps abre o site com `?token=...`. O servidor procura esse token na lista `Colaborador`:
 
-Edite o arquivo `config.json` e informe apenas:
+- Perfil `ADMIN`: vê tudo, e o botão Atualizar também publica `DashboardSnapshots/Resumo.png` no SharePoint.
+- Qualquer outro perfil: vê apenas a própria produção.
 
-- URL do(s) site(s) SharePoint
-- Nome da lista (`Visium`)
-- Campos internos do SharePoint
+Sem token válido, a API não devolve nenhum dado.
 
-Exemplo:
+## Setores e atividades
 
-```json
-{
-  "sites": [
-    {
-      "name": "Equipe Procisacpia",
-      "url": "https://corpclarobr.sharepoint.com/sites/USER-USER-EquipeProcisacpia",
-      "listName": "Visium",
-      "fields": {
-        "projetista": "Projetista",
-        "dataConclusao": "Data_x0020_Conclusao",
-        "uf": "UF",
-        "cidade": "Cidade"
-      }
-    }
-  ]
-}
-```
+Ficam em `config.json`. Cada atividade informa `url`, `listName` e, em `fields`, os nomes internos das colunas (`Data_x0020_Conclusao`, por exemplo). `weightSource` é opcional e aponta a lista de pesos por cidade. Nunca coloque credenciais nesse arquivo.
 
-### Opção B — variáveis de ambiente no Render
+## Publicar no Render
 
-No Render, defina as seguintes variáveis:
+- Comandos: `npm install` e `npm start`.
+- Variáveis: `TENANT_ID`, `CLIENT_ID`, `CLIENT_SECRET`.
+- `ALLOWED_ORIGINS`: endereço do Netlify, se o site estático ficar lá. Nesse caso publique a pasta `public/`.
+- Servidor e site precisam ser publicados juntos: esta versão do site usa rotas novas.
 
-```bash
-TENANT_ID=...
-CLIENT_ID=...
-CLIENT_SECRET=...
-APP_CONFIG={"tenantId":"...","clientId":"...","clientSecret":"...","sites":[{"name":"Equipe Procisacpia","url":"https://corpclarobr.sharepoint.com/sites/USER-USER-EquipeProcisacpia","listName":"Visium","fields":{"projetista":"Projetista","dataConclusao":"Data_x0020_Conclusao","uf":"UF","cidade":"Cidade"}}]}
-```
+Se existir a variável `APP_CONFIG` ou `SHAREPOINT_SITES`, a lista `sites` dela tem prioridade sobre o `config.json`.
 
-## Passo 2: instalar dependências
+Permissão no Microsoft Entra ID: leitura das listas e escrita na biblioteca onde fica o `Resumo.png`. Prefira `Sites.Selected` com acesso só aos sites usados, em vez de `Sites.FullControl.All`.
 
-```bash
-npm install
-```
+## Atualização dos dados
 
-## Passo 3: iniciar o dashboard
+Os dados ficam guardados na memória e na pasta `.cache/`. Depois de `CACHE_TTL_SECONDS` (300 por padrão), a próxima visita recebe os dados guardados na hora e dispara uma leitura nova em segundo plano. Se o SharePoint falhar, os últimos dados bons continuam na tela.
 
-```bash
-npm start
-```
+Outras variáveis: `CACHE_MAX_ITEMS`, `CACHE_WARMUP_ENABLED`, `CACHE_DIRECTORY` (use um disco persistente do Render para o cache sobreviver às publicações) e `RATE_LIMIT_MAX_REQUESTS`.
 
-Em seguida acesse:
+## Rotas
 
-```text
-http://localhost:3000
-```
+| Rota | Acesso |
+| --- | --- |
+| `GET /api/health` | livre |
+| `GET /api/auth/user`, `/api/config`, `/api/dashboard`, `/api/summary` | usuário |
+| `POST /api/reports/summary-snapshot` | ADMIN |
+| `GET /api/auth/users`, `GET /api/cache/stats`, `POST /api/cache/clear`, `POST /api/cache/refresh` | ADMIN |
 
-## Cache e desempenho
+O token vai no cabeçalho `X-User-Token`.
 
-O servidor mantém três níveis de cache: resposta por filtro, fonte SharePoint normalizada em memória e snapshot compactado `gzip` em `.cache/`. A fonte armazena somente os campos usados pelo dashboard, cria índices por projetista, UF, cidade, ano e mês e é compartilhada por todos os usuários. Consultas simultâneas para a mesma lista usam uma única chamada ao Microsoft Graph.
+## Arquivos
 
-Configure no Render conforme a memória disponível do serviço:
-
-```bash
-CACHE_TTL_SECONDS=300
-CACHE_MAX_ITEMS=100000
-CACHE_CLEANUP_INTERVAL=60
-CACHE_WARMUP_ENABLED=true
-```
-
-`CACHE_MAX_ITEMS` limita a quantidade total de registros normalizados em memória e remove a fonte menos recentemente usada. O disco local do Render pode ser efêmero; para cache persistente entre deploys/restarts, anexe um Persistent Disk e defina `CACHE_DIRECTORY` para um caminho nesse disco.
-
-Endpoints operacionais:
-
-```text
-GET  /api/cache/stats
-POST /api/cache/clear
-POST /api/cache/clear?persistent=true
-POST /api/cache/refresh
-```
-
-`POST /api/cache/refresh` aceita opcionalmente JSON com `site`, `activity` e `subactivity`. A rota do dashboard aceita `page` e `pageSize` como extensão compatível, por exemplo `/api/dashboard?site=Hfc&page=1&pageSize=100`.
-
-## Deploy em Render + Netlify
-
-### Backend no Render
-
-- Conecte este projeto ao Render.
-- Configure a porta com a variável `PORT` (o Render já faz isso)
-- Defina `APP_CONFIG` ou `TENANT_ID`, `CLIENT_ID`, `CLIENT_SECRET`
-- O backend ficará em algo como:
-
-```text
-https://SEU-SERVICO.onrender.com
-```
-
-### Frontend no Netlify
-
-No site estático do Netlify, crie um arquivo de configuração ou variável global para apontar para a API do Render. Exemplo:
-
-```html
-<script>
-  window.API_BASE_URL = 'https://SEU-SERVICO.onrender.com';
-</script>
-```
-
-Se preferir, você pode colocar isso em um arquivo `public/config.js` e referenciar antes do `app.js`.
-
-## Permissões no SharePoint / Azure AD
-
-No Microsoft Entra ID, adicione a aplicação com permissão de aplicativo para SharePoint:
-
-- `Sites.FullControl.All`
-- ou pelo menos leitura nas listas do site
-
-## Observação importante
-
-O campo `Data_x0020_Conclusao` normalmente é o nome interno do SharePoint. Se a sua coluna tiver nome diferente, ajuste no `config.json` ou na variável `APP_CONFIG`.
-
-Se sua lista tiver nomes com espaço, o SharePoint usa nomes internos como:
-
-- `Data_x0020_Conclusao`
-- `Custo_x0020_Total`
-- `Cidade`
-- `UF`
-
-Use estes nomes no campo `fields`.
-
-## Permissões no SharePoint / Azure AD
-
-No Microsoft Entra ID, adicione a aplicação com permissão de aplicativo para SharePoint:
-
-- Sites.FullControl.All
-- ou pelo menos leitura nas listas do site
-
-## Observação importante
-
-O campo `Data_x0020_Conclusao` normalmente é o nome interno do SharePoint. Se a sua coluna tiver nome diferente, ajuste no `config.json`.
-
-Se sua lista tiver nomes com espaço, o SharePoint usa nomes internos como:
-
-- `Data_x0020_Conclusao`
-- `Custo_x0020_Total`
-- `Cidade`
-- `UF`
-
-Use estes nomes no campo `fields`.
+- `public/metrics.js`: todas as regras de cálculo, usadas pelo servidor e pelo navegador.
+- `lib/`: leitura do SharePoint, cache, usuários e configuração.
+- `public/app.js`, `public/exports.js`, `public/styles.css`: a tela.
